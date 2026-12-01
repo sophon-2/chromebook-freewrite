@@ -1,0 +1,171 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Freewrite</title>
+  <link rel="manifest" href="manifest.json">
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    html, body {
+      height: 100%;
+      background-color: #FFFFFF;
+      color: #000000;
+      font-family: 'Noto Sans KR', -apple-system, BlinkMacSystemFont, sans-serif;
+      display: flex;
+      flex-direction: column;
+      overflow: hidden;
+    }
+    #editor {
+      flex: 1;
+      width: 100%;
+      max-width: 820px;
+      margin: 0 auto;
+      padding: 48px 32px;
+      border: none;
+      outline: none;
+      resize: none;
+      background: #FFFFFF;
+      color: #000000;
+      font-size: 18px;
+      line-height: 1.7;
+    }
+    #statusBar {
+      border-top: 1px solid #000000;
+      padding: 10px 24px;
+      font-size: 13px;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      background: #FFFFFF;
+    }
+    #connectBtn {
+      background: #000000;
+      color: #FFFFFF;
+      border: none;
+      padding: 4px 10px;
+      font-size: 12px;
+      cursor: pointer;
+    }
+    .hidden { display: none !important; }
+  </style>
+</head>
+<body>
+  <textarea id="editor" spellcheck="false" autofocus placeholder="여기에 바로 글을 쓰세요... (저장 폴더를 먼저 연결해 주세요)"></textarea>
+  <div id="statusBar">
+    <span id="statusText">[01_아이디어] | 0자 | 폴더 미연결</span>
+    <button id="connectBtn">저장 폴더 연결</button>
+  </div>
+
+  <script>
+    if ('serviceWorker' in navigator) {
+      navigator.serviceWorker.register('./sw.js');
+    }
+
+    const editor = document.getElementById('editor');
+    const statusText = document.getElementById('statusText');
+    const statusBar = document.getElementById('statusBar');
+    const connectBtn = document.getElementById('connectBtn');
+
+    const folders = ['01_아이디어', '02_소설쓰기', '03_할일정리'];
+    const fontSizes = [15, 18, 22];
+    let currentFolderIdx = 0;
+    let currentFontIdx = 1;
+    let rootDirHandle = null;
+    let currentFileHandle = null;
+    let saveTimer = null;
+
+    function updateStatus(state) {
+      const len = editor.value.length;
+      statusText.textContent = `[${folders[currentFolderIdx]}] | ${len}자 | ${state}`;
+    }
+
+    // 크롬북 내 로컬 폴더 연결 (최초 1회)
+    connectBtn.addEventListener('click', async () => {
+      try {
+        rootDirHandle = await window.showDirectoryPicker({ mode: 'readwrite' });
+        connectBtn.textContent = '폴더 연결됨';
+        updateStatus('Ready');
+        editor.focus();
+      } catch (e) {
+        updateStatus('연결 취소됨');
+      }
+    });
+
+    async function saveDraft(label = 'Saved') {
+      const text = editor.value;
+      if (!text.trim()) {
+        updateStatus(rootDirHandle ? 'Ready' : '폴더 미연결');
+        return;
+      }
+      if (!rootDirHandle) {
+        updateStatus('저장하려면 우측 [저장 폴더 연결] 클릭');
+        return;
+      }
+      try {
+        const subDir = await rootDirHandle.getDirectoryHandle(folders[currentFolderIdx], { create: true });
+        if (!currentFileHandle) {
+          const now = new Date();
+          const pad = (n) => String(n).padStart(2, '0');
+          const fileName = `${now.getFullYear()}-${pad(now.getMonth()+1)}-${pad(now.getDate())}_${pad(now.getHours())}${pad(now.getMinutes())}.md`;
+          currentFileHandle = await subDir.getFileHandle(fileName, { create: true });
+        }
+        const writable = await currentFileHandle.createWritable();
+        await writable.write(text);
+        await writable.close();
+        updateStatus(label);
+      } catch (e) {
+        updateStatus('Save Error');
+      }
+    }
+
+    async function switchFolder(idx) {
+      if (currentFolderIdx === idx) return;
+      clearTimeout(saveTimer);
+      await saveDraft('Saved');
+      currentFolderIdx = idx;
+      currentFileHandle = null;
+      editor.value = '';
+      updateStatus(rootDirHandle ? 'Ready' : '폴더 미연결');
+    }
+
+    async function newDraft() {
+      clearTimeout(saveTimer);
+      await saveDraft('Saved');
+      currentFileHandle = null;
+      editor.value = '';
+      updateStatus('New Draft');
+    }
+
+    editor.addEventListener('input', () => {
+      updateStatus('Typing...');
+      clearTimeout(saveTimer);
+      saveTimer = setTimeout(() => saveDraft('Saved'), 3000);
+    });
+
+    document.addEventListener('keydown', (e) => {
+      if (!e.altKey) return;
+      const key = e.key.toLowerCase();
+      if (key === 'n') { e.preventDefault(); newDraft(); }
+      else if (key === 's') { e.preventDefault(); clearTimeout(saveTimer); saveDraft('Saved'); }
+      else if (key === '1') { e.preventDefault(); switchFolder(0); }
+      else if (key === '2') { e.preventDefault(); switchFolder(1); }
+      else if (key === '3') { e.preventDefault(); switchFolder(2); }
+      else if (key === '=' || key === '+') {
+        e.preventDefault();
+        currentFontIdx = Math.min(fontSizes.length - 1, currentFontIdx + 1);
+        editor.style.fontSize = fontSizes[currentFontIdx] + 'px';
+      }
+      else if (key === '-') {
+        e.preventDefault();
+        currentFontIdx = Math.max(0, currentFontIdx - 1);
+        editor.style.fontSize = fontSizes[currentFontIdx] + 'px';
+      }
+      else if (key === 'h') {
+        e.preventDefault();
+        statusBar.classList.toggle('hidden');
+      }
+    });
+  </script>
+</body>
+</html>
